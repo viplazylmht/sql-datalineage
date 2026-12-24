@@ -104,6 +104,49 @@ class TestLineage(unittest.TestCase):
                 output_type=conf.output_type,
             )
 
+    def test_merge_update_plain_table_source(self):
+        # Regression test for #40: with a plain-table USING source, the
+        # WHEN MATCHED THEN UPDATE SET columns referencing the source
+        # (d.name, d.phone) must link to the destination columns, while
+        # destination-side references (c.state) must not.
+        sql = """
+        merge into catalog.schema1.customer_metric c
+        using catalog.schema1.customer d
+        on c.name = d.name
+        when matched then update set state = COALESCE(c.state, d.name), phone = d.phone
+        when not matched then insert
+        values(d.name, d.phone, d.address, 'no state', 'unknown')
+        """
+        schema_path = self.PWD / "test_cases" / "test_merge" / "schema.json"
+        schema = json.loads(safe_read(str(schema_path)) or "")
+
+        root = lineage(sql, None, schema)
+
+        # Column-level edges: (source table, source column) ->
+        # (destination table, destination column). A column node records
+        # its sources as downstreams, so invert while walking.
+        column_edges = set()
+        for node in root.walk():
+            for child in node.children:
+                for source in child.downstreams:
+                    column_edges.add((str(node.name), child.name, str(source.name)))
+
+        # destination table name is the qualified table expression
+        state_sources = {
+            source_col
+            for table, dest_col, source_col in column_edges
+            if "customer_metric" in table and dest_col == "state"
+        }
+        phone_sources = {
+            source_col
+            for table, dest_col, source_col in column_edges
+            if "customer_metric" in table and dest_col == "phone"
+        }
+        self.assertIn("name", state_sources)
+        self.assertIn("phone", phone_sources)
+        # c.state is destination-side and must not become a source of state
+        self.assertNotIn("state", state_sources)
+
 
 if __name__ == "__main__":
     unittest.main()

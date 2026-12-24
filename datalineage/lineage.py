@@ -301,8 +301,16 @@ def link_source_to_dest(ast: exp.Expression, dest_table: Node, schema: Schema):
                     if not target_child:
                         continue
 
+                    # For a plain-table USING source, the source node name is
+                    # the exp.Table itself, while value_column.table is the
+                    # alias string; normalise before comparing. Subquery
+                    # sources already carry the alias string as their name.
+                    source_name = source_downstream.name
+                    if isinstance(source_name, exp.Expression):
+                        source_name = source_name.alias_or_name
+
                     for value_column in eq.expression.find_all(exp.Column):
-                        if value_column.table == source_downstream.name:
+                        if value_column.table == source_name:
                             source_child = source_downstream.get_child_by_name(
                                 value_column.output_name
                             )
